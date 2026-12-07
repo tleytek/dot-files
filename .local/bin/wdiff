@@ -188,12 +188,28 @@ def open_diffview(item):
         diff_cmd = f"DiffviewOpen {base_ref}...HEAD"
 
     os.chdir(wt_path)
+    os.execvp("nvim", ["nvim", "-c", diff_cmd])
 
-    nvim_args = ["nvim", "-c", diff_cmd]
-    if is_narrow_terminal():
-        nvim_args.extend(["-c", "DiffviewToggleFiles"])
 
-    os.execvp("nvim", nvim_args)
+def build_untracked_diffs(wt_path):
+    untracked = run_git(wt_path, ["ls-files", "--others", "--exclude-standard"])
+    chunks = []
+
+    for rel_path in untracked.splitlines():
+        rel_path = rel_path.strip()
+        if not rel_path:
+            continue
+
+        proc = subprocess.run(
+            ["git", "-C", wt_path, "diff", "--no-index", "--", "/dev/null", rel_path],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        if proc.stdout:
+            chunks.append(proc.stdout)
+
+    return "".join(chunks)
 
 
 def open_unified_diff(item):
@@ -201,7 +217,7 @@ def open_unified_diff(item):
     os.chdir(wt_path)
 
     if item["dirty"]:
-        diff_text = run_git(wt_path, ["diff", "HEAD"])
+        diff_text = run_git(wt_path, ["diff", "HEAD"]) + build_untracked_diffs(wt_path)
         if not diff_text.strip():
             diff_text = run_git(wt_path, ["status", "--short"])
     else:
@@ -214,16 +230,20 @@ def open_unified_diff(item):
         tmp.write(diff_text or "# No diff output\n")
         tmp_path = tmp.name
 
-    os.execvp(
-        "nvim",
-        [
-            "nvim",
-            "-R",
-            "-c",
-            "setlocal filetype=diff bufhidden=wipe",
-            tmp_path,
-        ],
+    setup_lua = (
+        "lua "
+        "vim.bo.filetype='diff'; "
+        "vim.bo.bufhidden='wipe'; "
+        "vim.o.showtabline=2; "
+        "vim.o.tabline='%#Title# UNIFIED %#Comment# ]f/[f:file  ]c/[c:hunk  <spc>?:ask  q:quit'; "
+        "vim.keymap.set('n', ']f', function() vim.fn.search('^diff --git', 'W') end, {buffer=true}); "
+        "vim.keymap.set('n', '[f', function() vim.fn.search('^diff --git', 'bW') end, {buffer=true}); "
+        "vim.keymap.set('n', ']c', function() vim.fn.search('^@@ ', 'W') end, {buffer=true}); "
+        "vim.keymap.set('n', '[c', function() vim.fn.search('^@@ ', 'bW') end, {buffer=true}); "
+        "vim.keymap.set('n', 'q', '<cmd>q!<CR>', {buffer=true})"
     )
+
+    os.execvp("nvim", ["nvim", "-R", "-c", setup_lua, tmp_path])
 
 
 def main():
@@ -240,7 +260,13 @@ def main():
         "-u",
         "--unified",
         action="store_true",
-        help="Open a single full-width unified git diff buffer in Neovim.",
+        help="Force single-pane unified inline diff in Neovim.",
+    )
+    parser.add_argument(
+        "-d",
+        "--diffview",
+        action="store_true",
+        help="Force side-by-side DiffviewOpen even in narrow panes.",
     )
     parser.add_argument(
         "-p",
@@ -274,7 +300,8 @@ def main():
         print(chosen["path"])
         return
 
-    if args.unified:
+    use_unified = args.unified or (not args.diffview and is_narrow_terminal())
+    if use_unified:
         open_unified_diff(chosen)
     else:
         open_diffview(chosen)

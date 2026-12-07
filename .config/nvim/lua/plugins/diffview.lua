@@ -4,7 +4,6 @@ vim.pack.add({
 })
 
 local actions = require("diffview.actions")
-local is_narrow = vim.o.columns < 140
 
 local prev_showtabline = nil
 local prev_tabline = nil
@@ -14,7 +13,7 @@ local diffview_legend = table.concat({
 	" ]c/[c:hunk",
 	" <spc>e:tree",
 	" za/zR:fold",
-	" C-j/k:pane",
+	" C-h/l:pane",
 	" -:stage",
 	" <spc>?:ask",
 	" <spc>dc:quit",
@@ -41,14 +40,11 @@ require("diffview").setup({
 	},
 	view = {
 		default = {
-			layout = is_narrow and "diff2_vertical" or "diff2_horizontal",
+			layout = "diff2_horizontal",
 		},
 	},
 	file_panel = {
-		win_config = is_narrow and {
-			position = "bottom",
-			height = 10,
-		} or {
+		win_config = {
 			position = "right",
 			width = 35,
 		},
