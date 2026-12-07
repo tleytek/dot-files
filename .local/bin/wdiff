@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+
+import argparse
+import concurrent.futures
+import glob
+import os
+import subprocess
+import sys
+import time
+
+
+WORKTREES_GLOB = os.path.expanduser(
+    os.environ.get("WDIFF_GLOB", "~/edwin/*.worktrees/*")
+)
+
+
+def run_git(wt_path, args):
+    result = subprocess.run(
+        ["git", "-C", wt_path, *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    if result.returncode != 0:
+        return ""
+
+    return result.stdout
+
+
+def format_age(epoch_seconds, now):
+    delta = max(0, int(now - epoch_seconds))
+
+    if delta < 60:
+        return f"{delta}s"
+    if delta < 3600:
+        return f"{delta // 60}m"
+    if delta < 86400:
+        return f"{delta // 3600}h"
+
+    return f"{delta // 86400}d"
+
+
+def safe_mtime(path):
+    try:
+        return os.stat(path).st_mtime
+    except OSError:
+        return 0.0
+
+
+def inspect_worktree(wt_path):
+    if not os.path.isdir(wt_path):
+        return None
+
+    git_marker = os.path.join(wt_path, ".git")
+    if not os.path.exists(git_marker):
+        return None
+
+    status_out = run_git(
+        wt_path, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"]
+    )
+    dirty_lines = [line for line in status_out.splitlines() if line.strip()]
+    is_dirty = len(dirty_lines) > 0
+
+    latest_mtime = 0.0
+
+    for line in dirty_lines:
+        rel_path = line[3:].strip()
+        if " -> " in rel_path:
+            rel_path = rel_path.split(" -> ", 1)[1]
+        latest_mtime = max(latest_mtime, safe_mtime(os.path.join(wt_path, rel_path)))
+
+    commit_ts = run_git(wt_path, ["log", "-1", "--format=%ct"]).strip()
+    if commit_ts.isdigit():
+        latest_mtime = max(latest_mtime, float(commit_ts))
+
+    if latest_mtime == 0.0:
+        latest_mtime = safe_mtime(wt_path)
+
+    parent_dir = os.path.basename(os.path.dirname(wt_path))
+    repo_name = parent_dir.removesuffix(".worktrees")
+    wt_name = os.path.basename(wt_path)
+
+    return {
+        "path": wt_path,
+        "repo": repo_name,
+        "name": wt_name,
+        "dirty": is_dirty,
+        "dirty_count": len(dirty_lines),
+        "mtime": latest_mtime,
+    }
+
+
+def collect_worktrees():
+    candidates = glob.glob(WORKTREES_GLOB)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+        results = list(pool.map(inspect_worktree, candidates))
+
+    worktrees = [item for item in results if item is not None]
+    worktrees.sort(key=lambda item: (item["dirty"], item["mtime"]), reverse=True)
+
+    return worktrees
+
+
+def detect_base_ref(wt_path):
+    for ref in ("origin/dev", "origin/main"):
+        check = subprocess.run(
+            ["git", "-C", wt_path, "rev-parse", "--verify", "--quiet", ref],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if check.returncode == 0:
+            return ref
+
+    return "HEAD~1"
+
+
+def format_row(item, now):
+    age = format_age(item["mtime"], now)
+    tag = f"DIRTY {age:>3}" if item["dirty"] else f"clean {age:>3}"
+    label = f"[{tag}] {item['repo']} / {item['name']}"
+
+    return f"{item['path']}\t{label}"
+
+
+def pick_with_fzf(worktrees):
+    now = time.time()
+    lines = [format_row(item, now) for item in worktrees]
+
+    preview_cmd = (
+        'wt={1}; '
+        'echo "=== $wt ==="; '
+        'git -C "$wt" branch --show-current; '
+        'echo ""; '
+        'if [ -n "$(git -C "$wt" status --porcelain)" ]; then '
+        '  git -C "$wt" status --short; '
+        '  echo ""; '
+        '  git -C "$wt" diff --stat --color=always; '
+        'else '
+        '  base=$(git -C "$wt" rev-parse --verify --quiet origin/dev >/dev/null && echo origin/dev || echo origin/main); '
+        '  git -C "$wt" log -n 6 --oneline --color=always "$base"..HEAD; '
+        '  echo ""; '
+        '  git -C "$wt" diff --stat --color=always "$base"...HEAD; '
+        'fi'
+    )
+
+    proc = subprocess.run(
+        [
+            "fzf",
+            "--reverse",
+            "--delimiter=\t",
+            "--with-nth=2",
+            "--prompt=worktree> ",
+            "--preview",
+            preview_cmd,
+            "--preview-window=right:55%:wrap",
+        ],
+        input="\n".join(lines),
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+
+    selected_path = proc.stdout.strip().split("\t", 1)[0]
+    for item in worktrees:
+        if item["path"] == selected_path:
+            return item
+
+    return None
+
+
+def open_diffview(item):
+    wt_path = item["path"]
+
+    if item["dirty"]:
+        diff_cmd = "DiffviewOpen"
+    else:
+        base_ref = detect_base_ref(wt_path)
+        diff_cmd = f"DiffviewOpen {base_ref}...HEAD"
+
+    os.chdir(wt_path)
+    os.execvp("nvim", ["nvim", "-c", diff_cmd])
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Jump straight into the most recently modified worktree diff in Neovim."
+    )
+    parser.add_argument(
+        "-l",
+        "--latest",
+        action="store_true",
+        help="Skip fzf and open the #1 most recently modified worktree.",
+    )
+    parser.add_argument(
+        "-p",
+        "--print-path",
+        action="store_true",
+        help="Print the chosen worktree path instead of opening Neovim.",
+    )
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="Print the top 15 sorted worktrees and exit.",
+    )
+    args = parser.parse_args()
+
+    worktrees = collect_worktrees()
+    if not worktrees:
+        print(f"No git worktrees found matching {WORKTREES_GLOB}", file=sys.stderr)
+        sys.exit(1)
+
+    if args.list:
+        now = time.time()
+        for item in worktrees[:15]:
+            print(format_row(item, now).split("\t", 1)[1])
+        return
+
+    chosen = worktrees[0] if args.latest else pick_with_fzf(worktrees)
+    if not chosen:
+        return
+
+    if args.print_path:
+        print(chosen["path"])
+        return
+
+    open_diffview(chosen)
+
+
+if __name__ == "__main__":
+    main()
