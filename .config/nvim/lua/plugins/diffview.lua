@@ -12,6 +12,7 @@ local diffview_legend = table.concat({
 	" ]f/[f:file",
 	" ]c/[c:hunk",
 	" <spc>e:tree",
+	" <spc>r:refresh",
 	" za/zR:fold",
 	" C-h/l:pane",
 	" -:stage",
@@ -54,6 +55,7 @@ require("diffview").setup({
 			["<C-u>"] = actions.scroll_view(-0.25),
 			["<C-d>"] = actions.scroll_view(0.25),
 			["<leader>e"] = actions.toggle_files,
+			["<leader>r"] = actions.refresh_files,
 			-- cycle files without leaving the editable diff
 			["]f"] = actions.select_next_entry,
 			["[f"] = actions.select_prev_entry,
@@ -66,6 +68,7 @@ require("diffview").setup({
 			["<C-u>"] = actions.scroll_view(-0.25),
 			["<C-d>"] = actions.scroll_view(0.25),
 			["<leader>e"] = actions.toggle_files,
+			["<leader>r"] = actions.refresh_files,
 		},
 		file_history_panel = {
 			["<C-u>"] = actions.scroll_view(-0.25),

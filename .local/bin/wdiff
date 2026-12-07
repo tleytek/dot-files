@@ -212,11 +212,13 @@ def build_untracked_diffs(wt_path):
     return "".join(chunks)
 
 
-def open_unified_diff(item):
-    wt_path = item["path"]
-    os.chdir(wt_path)
+def generate_unified_diff(wt_path):
+    status_out = run_git(
+        wt_path, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"]
+    )
+    is_dirty = any(line.strip() for line in status_out.splitlines())
 
-    if item["dirty"]:
+    if is_dirty:
         diff_text = run_git(wt_path, ["diff", "HEAD"]) + build_untracked_diffs(wt_path)
         if not diff_text.strip():
             diff_text = run_git(wt_path, ["status", "--short"])
@@ -224,18 +226,47 @@ def open_unified_diff(item):
         base_ref = detect_base_ref(wt_path)
         diff_text = run_git(wt_path, ["diff", f"{base_ref}...HEAD"])
 
+    return diff_text or "# No diff output\n"
+
+
+def open_unified_diff(item):
+    wt_path = item["path"]
+    os.chdir(wt_path)
+
+    diff_text = generate_unified_diff(wt_path)
+
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".diff", prefix="wdiff-", delete=False
     ) as tmp:
-        tmp.write(diff_text or "# No diff output\n")
+        tmp.write(diff_text)
         tmp_path = tmp.name
+
+    wdiff_bin = os.path.abspath(__file__)
+    escaped_wt = wt_path.replace("\\", "\\\\").replace("'", "\\'")
+    escaped_bin = wdiff_bin.replace("\\", "\\\\").replace("'", "\\'")
 
     setup_lua = (
         "lua "
         "vim.bo.filetype='diff'; "
         "vim.bo.bufhidden='wipe'; "
         "vim.o.showtabline=2; "
-        "vim.o.tabline='%#Title# UNIFIED %#Comment# ]f/[f:file  ]c/[c:hunk  <spc>?:ask  q:quit'; "
+        "vim.o.tabline='%#Title# UNIFIED %#Comment# ]f/[f:file  ]c/[c:hunk  r:refresh  <spc>?:ask  q:quit'; "
+        "local function refresh() "
+        "  local pos = vim.api.nvim_win_get_cursor(0); "
+        f"  local res = vim.system({{'{escaped_bin}', '--dump-diff', '{escaped_wt}'}}, {{text=true}}):wait(); "
+        "  if res.code ~= 0 then return end; "
+        "  local lines = vim.split(res.stdout or '', '\\n', {plain=true}); "
+        "  vim.bo.modifiable = true; "
+        "  vim.bo.readonly = false; "
+        "  vim.api.nvim_buf_set_lines(0, 0, -1, false, lines); "
+        "  vim.bo.modified = false; "
+        "  vim.bo.readonly = true; "
+        "  local max_line = math.max(1, vim.api.nvim_buf_line_count(0)); "
+        "  vim.api.nvim_win_set_cursor(0, {math.min(pos[1], max_line), pos[2]}); "
+        "  vim.notify('Diff refreshed', vim.log.levels.INFO); "
+        "end; "
+        "vim.keymap.set('n', 'r', refresh, {buffer=true}); "
+        "vim.keymap.set('n', '<leader>r', refresh, {buffer=true}); "
         "vim.keymap.set('n', ']f', function() vim.fn.search('^diff --git', 'W') end, {buffer=true}); "
         "vim.keymap.set('n', '[f', function() vim.fn.search('^diff --git', 'bW') end, {buffer=true}); "
         "vim.keymap.set('n', ']c', function() vim.fn.search('^@@ ', 'W') end, {buffer=true}); "
@@ -279,7 +310,16 @@ def main():
         action="store_true",
         help="Print the top 15 sorted worktrees and exit.",
     )
+    parser.add_argument(
+        "--dump-diff",
+        metavar="PATH",
+        help="Print the unified diff for PATH and exit (used for in-buffer refresh).",
+    )
     args = parser.parse_args()
+
+    if args.dump_diff:
+        sys.stdout.write(generate_unified_diff(args.dump_diff))
+        return
 
     worktrees = collect_worktrees()
     if not worktrees:
