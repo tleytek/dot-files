@@ -10,16 +10,26 @@ local config = {
 	context_lines = 40,
 }
 
-local function git_root(bufnr)
-	local file = vim.api.nvim_buf_get_name(bufnr)
-	local dir = file ~= "" and vim.fn.fnamemodify(file, ":h") or vim.fn.getcwd()
+local function find_git_root(dir)
+	if not dir or dir == "" then
+		return nil
+	end
+
 	local result = vim.system({ "git", "-C", dir, "rev-parse", "--show-toplevel" }, { text = true }):wait()
 
 	if result.code == 0 and result.stdout then
 		return vim.trim(result.stdout)
 	end
 
-	return dir
+	return nil
+end
+
+local function git_root(bufnr)
+	local file = vim.api.nvim_buf_get_name(bufnr)
+	local file_dir = file ~= "" and vim.fn.fnamemodify(file, ":h") or nil
+	local cwd = vim.fn.getcwd()
+
+	return find_git_root(file_dir) or find_git_root(cwd) or cwd
 end
 
 local function wrap_line(text, width)
@@ -170,9 +180,10 @@ function M.ask(is_visual)
 			"Rules:",
 			"- Keep it concise (4 to 8 short lines max).",
 			"- Plain language, no filler, no em dashes.",
-			"- If referencing another file, include file:line.",
-			"- Only inspect other repo files if needed to answer accurately.",
+			"- Never guess or speculate about functions, types, or env vars defined outside the snippet.",
+			"- Always use Read, Grep, or Glob in the repository to verify real definitions and callers before answering, and cite file:line.",
 			"",
+			string.format("Repo root: %s", root),
 			string.format("File: %s (filetype: %s)", rel_path, filetype ~= "" and filetype or "text"),
 			string.format("Selected lines: %d-%d", start_line, end_line),
 			"Question: " .. question,
