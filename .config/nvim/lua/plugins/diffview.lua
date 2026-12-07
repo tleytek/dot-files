@@ -6,7 +6,39 @@ vim.pack.add({
 local actions = require("diffview.actions")
 local is_narrow = vim.o.columns < 140
 
+local prev_showtabline = nil
+local prev_tabline = nil
+local diffview_legend = table.concat({
+	"%#Title# DIFFVIEW %#Comment#",
+	" ]f/[f:file",
+	" ]c/[c:hunk",
+	" <spc>e:tree",
+	" za/zR:fold",
+	" C-j/k:pane",
+	" -:stage",
+	" <spc>?:ask",
+	" <spc>dc:quit",
+}, " ")
+
 require("diffview").setup({
+	hooks = {
+		view_enter = function()
+			if prev_showtabline == nil then
+				prev_showtabline = vim.o.showtabline
+				prev_tabline = vim.o.tabline
+			end
+			vim.o.showtabline = 2
+			vim.o.tabline = diffview_legend
+		end,
+		view_leave = function()
+			if prev_showtabline ~= nil then
+				vim.o.showtabline = prev_showtabline
+				vim.o.tabline = prev_tabline
+				prev_showtabline = nil
+				prev_tabline = nil
+			end
+		end,
+	},
 	view = {
 		default = {
 			layout = is_narrow and "diff2_vertical" or "diff2_horizontal",
