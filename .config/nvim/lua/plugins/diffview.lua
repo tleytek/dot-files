@@ -11,6 +11,7 @@ local diffview_legend = table.concat({
 	"%#Title# DIFFVIEW %#Comment#",
 	" ]f/[f:file",
 	" ]c/[c:hunk",
+	" gf:lsp-tab",
 	" <spc>e:tree",
 	" <spc>r:refresh",
 	" za/zR:fold",
@@ -56,6 +57,7 @@ require("diffview").setup({
 			["<C-d>"] = actions.scroll_view(0.25),
 			["<leader>e"] = actions.toggle_files,
 			["<leader>r"] = actions.refresh_files,
+			["gf"] = actions.goto_file_tab,
 			-- cycle files without leaving the editable diff
 			["]f"] = actions.select_next_entry,
 			["[f"] = actions.select_prev_entry,
@@ -98,3 +100,8 @@ end, { desc = "Review agent changes" })
 vim.keymap.set("n", "<leader>dd", "<cmd>DiffviewOpen dev...HEAD<CR>", { desc = "Diff against dev" })
 vim.keymap.set("n", "<leader>dc", "<cmd>DiffviewClose<CR>", { desc = "Diffview close" })
 vim.keymap.set("n", "<leader>df", "<cmd>DiffviewFileHistory %<CR>", { desc = "Diffview file history" })
+vim.keymap.set("n", "<leader>q", function()
+	if vim.fn.tabpagenr("$") > 1 then
+		vim.cmd("tabclose")
+	end
+end, { desc = "Close tab and return to diff" })
