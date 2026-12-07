@@ -4,17 +4,28 @@ vim.pack.add({
 })
 
 local actions = require("diffview.actions")
+local is_narrow = vim.o.columns < 140
 
 require("diffview").setup({
+	view = {
+		default = {
+			layout = is_narrow and "diff2_vertical" or "diff2_horizontal",
+		},
+	},
 	file_panel = {
-		win_config = {
+		win_config = is_narrow and {
+			position = "bottom",
+			height = 10,
+		} or {
 			position = "right",
+			width = 35,
 		},
 	},
 	keymaps = {
 		view = {
 			["<C-u>"] = actions.scroll_view(-0.25),
 			["<C-d>"] = actions.scroll_view(0.25),
+			["<leader>e"] = actions.toggle_files,
 			-- cycle files without leaving the editable diff
 			["]f"] = actions.select_next_entry,
 			["[f"] = actions.select_prev_entry,
@@ -26,6 +37,7 @@ require("diffview").setup({
 		file_panel = {
 			["<C-u>"] = actions.scroll_view(-0.25),
 			["<C-d>"] = actions.scroll_view(0.25),
+			["<leader>e"] = actions.toggle_files,
 		},
 		file_history_panel = {
 			["<C-u>"] = actions.scroll_view(-0.25),

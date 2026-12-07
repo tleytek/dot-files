@@ -4,8 +4,10 @@ import argparse
 import concurrent.futures
 import glob
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -123,9 +125,14 @@ def format_row(item, now):
     return f"{item['path']}\t{label}"
 
 
+def is_narrow_terminal():
+    return shutil.get_terminal_size(fallback=(100, 30)).columns < 140
+
+
 def pick_with_fzf(worktrees):
     now = time.time()
     lines = [format_row(item, now) for item in worktrees]
+    preview_layout = "down:45%:wrap" if is_narrow_terminal() else "right:55%:wrap"
 
     preview_cmd = (
         'wt={1}; '
@@ -153,7 +160,7 @@ def pick_with_fzf(worktrees):
             "--prompt=worktree> ",
             "--preview",
             preview_cmd,
-            "--preview-window=right:55%:wrap",
+            f"--preview-window={preview_layout}",
         ],
         input="\n".join(lines),
         stdout=subprocess.PIPE,
@@ -181,7 +188,42 @@ def open_diffview(item):
         diff_cmd = f"DiffviewOpen {base_ref}...HEAD"
 
     os.chdir(wt_path)
-    os.execvp("nvim", ["nvim", "-c", diff_cmd])
+
+    nvim_args = ["nvim", "-c", diff_cmd]
+    if is_narrow_terminal():
+        nvim_args.extend(["-c", "DiffviewToggleFiles"])
+
+    os.execvp("nvim", nvim_args)
+
+
+def open_unified_diff(item):
+    wt_path = item["path"]
+    os.chdir(wt_path)
+
+    if item["dirty"]:
+        diff_text = run_git(wt_path, ["diff", "HEAD"])
+        if not diff_text.strip():
+            diff_text = run_git(wt_path, ["status", "--short"])
+    else:
+        base_ref = detect_base_ref(wt_path)
+        diff_text = run_git(wt_path, ["diff", f"{base_ref}...HEAD"])
+
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".diff", prefix="wdiff-", delete=False
+    ) as tmp:
+        tmp.write(diff_text or "# No diff output\n")
+        tmp_path = tmp.name
+
+    os.execvp(
+        "nvim",
+        [
+            "nvim",
+            "-R",
+            "-c",
+            "setlocal filetype=diff bufhidden=wipe",
+            tmp_path,
+        ],
+    )
 
 
 def main():
@@ -193,6 +235,12 @@ def main():
         "--latest",
         action="store_true",
         help="Skip fzf and open the #1 most recently modified worktree.",
+    )
+    parser.add_argument(
+        "-u",
+        "--unified",
+        action="store_true",
+        help="Open a single full-width unified git diff buffer in Neovim.",
     )
     parser.add_argument(
         "-p",
@@ -226,7 +274,10 @@ def main():
         print(chosen["path"])
         return
 
-    open_diffview(chosen)
+    if args.unified:
+        open_unified_diff(chosen)
+    else:
+        open_diffview(chosen)
 
 
 if __name__ == "__main__":
